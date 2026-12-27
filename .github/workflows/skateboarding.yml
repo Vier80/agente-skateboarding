@@ -1,0 +1,69 @@
+# Workflow «Agente Skateboarding» · versione 1 (27/12/2026) · Progetto LA28 · scheda 92
+# Da mettere nel repository vier80/agente-skateboarding come:
+#   .github/workflows/skateboarding.yml      (Add file → Create new file; attenzione al punto iniziale di .github)
+# Si lancia a mano: Actions → Agente Skateboarding → Run workflow.
+# Con dry_run = "true" (predefinito) prepara il rapporto ma NON scrive su Notion.
+
+name: Agente Skateboarding
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Solo prova (non scrive su Notion)?"
+        type: choice
+        options: ["true", "false"]
+        default: "true"
+      solo_gara:
+        description: "Facoltativo, solo il valore: testo del nome della gara (es. Kitakyushu) o sigla di gare_skateboarding.csv (es. WCH26)"
+        default: ""
+      data_inizio:
+        description: "Prima data da leggere (AAAA-MM-GG)"
+        default: "2025-01-01"
+
+permissions:
+  contents: read
+
+# Un lancio alla volta: due lanci insieme potrebbero scrivere doppioni in Notion
+concurrency:
+  group: agente-skateboarding
+  cancel-in-progress: false
+
+jobs:
+  agente:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # 1. Scarica i file del repository
+      - uses: actions/checkout@v4
+
+      # 2. Prepara Python
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 3. Installa le librerie (requirements.txt: requests e pypdf)
+      - name: Installa il necessario
+        run: pip install -r requirements.txt
+
+      # 4. Legge i PDF ufficiali e (se dry_run = false) scrive su Notion
+      - name: Legge i PDF e scrive su Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
+          DRY_RUN: ${{ inputs.dry_run || 'true' }}
+          SOLO_GARA: ${{ inputs.solo_gara }}
+          DATA_INIZIO: ${{ inputs.data_inizio || '2025-01-01' }}
+        run: python -u scrape_skateboarding.py
+
+      # 5. Conserva rapporto e CSV (scaricabili da «Artifacts»)
+      - name: Conserva rapporto e CSV
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapporto-skateboarding
+          path: |
+            rapporto_skateboarding.txt
+            prova_skateboarding.csv
+            pagine_da_controllare.txt
+          if-no-files-found: ignore
