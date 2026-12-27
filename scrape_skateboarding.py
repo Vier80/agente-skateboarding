@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Agente Skateboarding – risultati di Park e Street (PDF ufficiali -> Notion) (scheda 92)
 
-Versione 0.1 (27/12/2026) · fonti: PDF ufficiali di World Skate e dei Giochi
+Versione 0.2 (27/12/2026) · fonti: PDF ufficiali di World Skate e dei Giochi; Street League trascritta a mano
+0.2: aggiunta la Street League (formato «csv») e le Olimpiadi giovanili; nuovo controllo: una classifica
+senza vincitore non si scrive.
 ---------------------------------------------------------------------------
 Legge le classifiche ufficiali elencate in gare_skateboarding.csv e le scrive nel database Notion
 «Agente Skateboarding»: UNA RIGA PER SKATER E PER GARA, con posizione, turno raggiunto e punteggio.
@@ -15,7 +17,8 @@ gare_skateboarding.csv (punto e virgola) ha UNA RIGA PER CLASSIFICA:
     formato «giochi»     riepilogo dei Giochi: finalisti e poi eliminati
     formato «turni»      due PDF separati da uno spazio: prima la finale, poi la qualificazione
     formato «finale»     PDF con la sola finale
-    formato «csv»        righe trascritte in integrazioni_skateboarding.csv (indirizzo = PDF da cui vengono)
+    formato «csv»        righe trascritte in integrazioni_skateboarding.csv (indirizzo = PDF o pagina
+                         da cui vengono: NON viene aperto dall'agente). Così si aggiunge la Street League
     attiva «no»          la classifica non si legge (in attesa di una decisione)
 Per una gara nuova basta aggiungere le sue righe a quel file, senza toccare il codice.
 
@@ -31,7 +34,8 @@ Regole:
 - «ID univoco» = SKB|<sigla>|<PARK o STREET>|<Men/Women>|<nome senza accenti, parole in ordine alfabetico>.
   Non va MAI cambiato, e nemmeno le sigle del CSV.
 
-NON si leggono in automatico (scheda 92 §3): streetleague.com (le condizioni d'uso vietano gli script) e
+NON si leggono in automatico (scheda 92 §3): streetleague.com (le condizioni d'uso vietano gli script:
+le finali SLS si trascrivono a mano da Wikipedia e dalla stampa) e
 wyldata.com, cioè il ranking WSR (il robots.txt vieta /api/).
 
 Variabili (Secrets del repository): NOTION_TOKEN, NOTION_DATABASE_ID.
@@ -57,7 +61,7 @@ from lettore_skate import (ORDINE_FASI, PdfNonCapito, controlla, in_righe, leggi
                            pagine_pdf, unisci_turni)
 
 # ====================================================================== IMPOSTAZIONI
-VERSIONE = "0.1"
+VERSIONE = "0.2"
 CARTELLA = Path(".")
 FILE_GARE = CARTELLA / "gare_skateboarding.csv"
 FILE_INTEGRAZIONI = CARTELLA / "integrazioni_skateboarding.csv"
@@ -251,6 +255,8 @@ def leggi_classifica(g):
             pagine = scarica_pdf(g["indirizzo"])
             grezze = leggi_giochi(pagine, "Finale" if g["formato"] == "finale" else None)
         controlla(grezze, totale, note)
+        if not any(r["posizione"] == 1 for r in grezze):      # PDF letto male: manca il vincitore
+            raise PdfNonCapito("nessuno skater con la posizione 1")
     except PdfNonCapito:
         testi_da_controllare.extend((g["indirizzo"], n, "\n".join(in_righe(p))) for n, p in enumerate(pagine, 1))
         raise
@@ -258,7 +264,7 @@ def leggi_classifica(g):
         note.append("pubblicata solo la finale")
     partenti = sum(r["posizione"] is not None for r in grezze) if g["formato"] != "csv" else None
     if partenti is None:
-        note.append("righe trascritte a mano: ci sono solo i finalisti, «Partenti» resta vuoto")
+        note.append(f"{len(grezze)} righe trascritte a mano (solo finale o solo podio): «Partenti» resta vuoto")
     righe = []
     for r in grezze:
         noc = CODICI.get(r["noc"], r["noc"])
