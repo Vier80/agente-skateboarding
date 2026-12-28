@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Agente Skateboarding – risultati di Park e Street (PDF ufficiali -> Notion) (scheda 92)
 
-Versione 0.2 (27/12/2026) · fonti: PDF ufficiali di World Skate e dei Giochi; Street League trascritta a mano
-0.2: aggiunta la Street League (formato «csv») e le Olimpiadi giovanili; nuovo controllo: una classifica
-senza vincitore non si scrive.
+Versione 0.3 (28/12/2026) · fonti: PDF ufficiali di World Skate e dei Giochi; Street League trascritta a mano
+0.3: Street League con le classifiche complete (cronometrista Rawmotion) e formato «csv-completo».
+0.2: Street League e Olimpiadi giovanili; una classifica senza vincitore non si scrive.
 ---------------------------------------------------------------------------
 Legge le classifiche ufficiali elencate in gare_skateboarding.csv e le scrive nel database Notion
 «Agente Skateboarding»: UNA RIGA PER SKATER E PER GARA, con posizione, turno raggiunto e punteggio.
@@ -18,7 +18,8 @@ gare_skateboarding.csv (punto e virgola) ha UNA RIGA PER CLASSIFICA:
     formato «turni»      due PDF separati da uno spazio: prima la finale, poi la qualificazione
     formato «finale»     PDF con la sola finale
     formato «csv»        righe trascritte in integrazioni_skateboarding.csv (indirizzo = PDF o pagina
-                         da cui vengono: NON viene aperto dall'agente). Così si aggiunge la Street League
+                         da cui vengono: NON viene aperto dall'agente); solo una parte degli skater
+    formato «csv-completo» come «csv», ma con TUTTI gli skater: «Partenti» si compila (Street League)
     attiva «no»          la classifica non si legge (in attesa di una decisione)
 Per una gara nuova basta aggiungere le sue righe a quel file, senza toccare il codice.
 
@@ -35,7 +36,7 @@ Regole:
   Non va MAI cambiato, e nemmeno le sigle del CSV.
 
 NON si leggono in automatico (scheda 92 §3): streetleague.com (le condizioni d'uso vietano gli script:
-le finali SLS si trascrivono a mano da Wikipedia e dalla stampa) e
+i risultati SLS si trascrivono a mano da live.rawmotion.com) e
 wyldata.com, cioè il ranking WSR (il robots.txt vieta /api/).
 
 Variabili (Secrets del repository): NOTION_TOKEN, NOTION_DATABASE_ID.
@@ -61,7 +62,7 @@ from lettore_skate import (ORDINE_FASI, PdfNonCapito, controlla, in_righe, leggi
                            pagine_pdf, unisci_turni)
 
 # ====================================================================== IMPOSTAZIONI
-VERSIONE = "0.2"
+VERSIONE = "0.3"
 CARTELLA = Path(".")
 FILE_GARE = CARTELLA / "gare_skateboarding.csv"
 FILE_INTEGRAZIONI = CARTELLA / "integrazioni_skateboarding.csv"
@@ -88,7 +89,7 @@ SOLO_GARA = valore_campo("SOLO_GARA")
 
 DISCIPLINE = ("Park", "Street")
 GENERI = ("Men", "Women")
-FORMATI = ("rawmotion", "giochi", "turni", "finale", "csv")
+FORMATI = ("rawmotion", "giochi", "turni", "finale", "csv", "csv-completo")
 LIVELLI = ["Giochi Olimpici", "Campionati del Mondo", "Olympic Qualifier Series", "Coppa del Mondo",
            "Street League", "Campionati continentali", "Giochi multisport"]
 
@@ -242,7 +243,7 @@ def leggi_classifica(g):
     """Righe pronte per Notion di una classifica, più le note per il rapporto. Solleva PdfNonCapito."""
     note, totale, pagine = [], None, []
     try:
-        if g["formato"] == "csv":
+        if g["formato"] in ("csv", "csv-completo"):
             grezze = righe_csv(g)
         elif g["formato"] == "rawmotion":
             pagine = scarica_pdf(g["indirizzo"])
@@ -264,7 +265,9 @@ def leggi_classifica(g):
         note.append("pubblicata solo la finale")
     partenti = sum(r["posizione"] is not None for r in grezze) if g["formato"] != "csv" else None
     if partenti is None:
-        note.append(f"{len(grezze)} righe trascritte a mano (solo finale o solo podio): «Partenti» resta vuoto")
+        note.append(f"{len(grezze)} righe trascritte a mano (solo i finalisti): «Partenti» resta vuoto")
+    if g["formato"] == "csv-completo":
+        note.append(f"{len(grezze)} righe trascritte a mano, classifica completa")
     righe = []
     for r in grezze:
         noc = CODICI.get(r["noc"], r["noc"])
@@ -403,8 +406,9 @@ def crea_riga(r):
 SOGLIA_NASCOSTE = 5     # se a una classifica già scritta mancano così poche righe, forse Notion le nasconde
 
 
-def segna_esiti(righe, ids, visti):
-    """Decide per ogni riga se è nuova, già scritta, ripetuta o da controllare."""
+def segna_esiti(righe, ids, visti, a_mano=False):
+    """Decide per ogni riga se è nuova, già scritta, ripetuta o da controllare.
+    a_mano: classifica trascritta nel CSV, dove si possono aggiungere pochi skater a una gara già scritta."""
     for prefisso in dict.fromkeys(classifica_di(r) for r in righe):
         blocco = [r for r in righe if classifica_di(r) == prefisso]
         if ids and any(r["ID univoco"] not in ids for r in blocco):
@@ -423,7 +427,13 @@ def segna_esiti(righe, ids, visti):
         nuove = [r for r in blocco if r["Esito"] == "nuova"]
         if any(r["Esito"] == "già in Notion" for r in blocco) and 0 < len(nuove) <= SOGLIA_NASCOSTE:
             for r in nuove:
-                r["Esito"] = "da controllare (non scritta)"
+                if not a_mano:
+                    r["Esito"] = "da controllare (non scritta)"
+                    continue
+                # aggiunta voluta nel CSV: cerco proprio quell'ID, due volte, prima di considerarla nuova
+                filtro = {"property": COLONNE["uid"], "rich_text": {"equals": r["ID univoco"]}}
+                if any(any(True for _ in righe_notion(filtro, ordine)) for ordine in (PER_CREAZIONE, PER_ID)):
+                    r["Esito"] = "già in Notion"
 
 
 # ====================================================================== GIRO COMPLETO
@@ -472,7 +482,7 @@ def main():
             aperte.append(f"{titolo}: {e} · {g['indirizzo']}")
             log(f"· {titolo}: DA CONTROLLARE, non scritta ({e})")
             continue
-        segna_esiti(righe, ids, visti)
+        segna_esiti(righe, ids, visti, a_mano=g["formato"] == "csv-completo")
         if not DRY_RUN:
             for r in righe:
                 if r["Esito"] != "nuova":
